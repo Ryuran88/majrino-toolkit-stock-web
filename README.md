@@ -1,0 +1,1 @@
+# majrino-toolkit-stock-web
