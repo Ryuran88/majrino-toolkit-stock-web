@@ -906,27 +906,42 @@ def download_reference_image_bytes(url: str, timeout: int = 18, max_bytes: int =
     return payload
 
 
+def _flatten_prompt_items(node) -> list:
+    """Bongkar struktur JSON bersarang (mis. dict di dalam list) menjadi daftar string bersih."""
+    out = []
+    if isinstance(node, str):
+        s = re.sub(r"\s+", " ", node).strip()
+        s = re.sub(r"^\s*(\d+[\.\)]|[-•])\s*", "", s).strip()
+        if len(s) >= 15:
+            out.append(s)
+    elif isinstance(node, list):
+        for elem in node:
+            out.extend(_flatten_prompt_items(elem))
+    elif isinstance(node, dict):
+        for key in ("prompts", "prompt", "text", "description", "items", "results"):
+            if key in node:
+                out.extend(_flatten_prompt_items(node[key]))
+                return out
+        for val in node.values():
+            out.extend(_flatten_prompt_items(val))
+    return out
+
+
 def bersihkan_prompt(text):
     raw = (text or "").strip()
     if not raw:
         return []
     obj = _try_parse_json_object(raw)
     if isinstance(obj, dict):
-        items = obj.get("prompts") or obj.get("items") or obj.get("results")
-        if isinstance(items, list):
-            cleaned = []
-            for item in items:
-                s = re.sub(r"\s+", " ", str(item)).strip()
-                s = re.sub(r"^\s*(\d+[\.\)]|[-•])\s*", "", s).strip()
-                if len(s) >= 15:
-                    cleaned.append(s)
-            if cleaned:
-                return cleaned
+        items = obj.get("prompts") or obj.get("items") or obj.get("results") or obj
+        cleaned = _flatten_prompt_items(items)
+        if cleaned:
+            return cleaned
     elif raw.startswith("["):
         try:
             arr = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE))
             if isinstance(arr, list):
-                cleaned = [re.sub(r"\s+", " ", str(x)).strip() for x in arr if len(str(x).strip()) >= 15]
+                cleaned = _flatten_prompt_items(arr)
                 if cleaned:
                     return cleaned
         except ValueError:
@@ -1185,8 +1200,9 @@ def generate_prompts_in_batches_web(
     def assemble(body):
         body = re.sub(r"\s+", " ", (body or "")).strip()
         body = MJ_FLAG_RE.sub("", body).strip().rstrip(" ,").strip()
-        if extra_clean and body.lower().endswith(extra_clean.lower()):
-            body = body[:-len(extra_clean)].rstrip(" ,.")
+        body_no_dot = body.rstrip(" .")
+        if extra_clean and body_no_dot.lower().endswith(extra_clean.lower()):
+            body = body_no_dot[:-len(extra_clean)].rstrip(" ,.")
         illu_in_body = bool(illustration_type) and illustration_type.lower() in body.lower()
         cam_in_body = bool(camera_technique) and camera_technique.lower() in body.lower()
         active_illu_pre = "" if illu_in_body else illustration_prefix
